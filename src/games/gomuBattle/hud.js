@@ -25,6 +25,7 @@ export class GomuHud {
     this.stam = h('div.gm-stam', { title: '走るゲージ' }, h('span.gm-stam-ic', { html: iconSvg('zap', 14) }), h('div.gm-stam-bar', null, this.stamFill));
     // 残りの爆弾（1 ラウンドに 5 回）
     this.bombs = h('div.gm-bombs');
+    this.mines = h('div.gm-bombs.gm-mines');
     this.ammo = h('div.gm-ammo');
     this.reloadBar = h('div.gm-reload', null, h('i'));
     this.special = h('div.gm-special');
@@ -70,7 +71,7 @@ export class GomuHud {
     this.pickCards = [card(WEAPON.NORMAL, 'ring'), card(WEAPON.SNIPER, 'target'), card(WEAPON.RIFLE, 'crosshair')];
     this.pickInfo = h('p.gm-pick-info');
     this.pick = h('div.gm-pick', { hidden: true }, h('h2', null, '武器をえらぶ'), h('div.gm-pick-row', null, ...this.pickCards), this.pickInfo);
-    this.root.append(this.scope, this.nvFx, this.speed, this.lowHp, this.burnFx, this.smoke, this.vignette, this.nvHint, this.names, this.hurtDirs, this.cross, this.mapCv, this.scoreboard, h('div.gm-top', null, this.round, this.timer), h('div.gm-alerts', null, this.spurt, this.wind), this.board, this.feed, h('div.gm-bl', null, this.hearts, this.stam, this.status), h('div.gm-br', null, this.special, this.bombs, this.ammo, this.reloadBar), this.itemBox, this.center, this.table, this.bossBar, this.pick, this.hint);
+    this.root.append(this.scope, this.nvFx, this.speed, this.lowHp, this.burnFx, this.smoke, this.vignette, this.nvHint, this.names, this.hurtDirs, this.cross, this.mapCv, this.scoreboard, h('div.gm-top', null, this.round, this.timer), h('div.gm-alerts', null, this.spurt, this.wind), this.board, this.feed, h('div.gm-bl', null, this.hearts, this.stam, this.status), h('div.gm-br', null, this.special, this.mines, this.bombs, this.ammo, this.reloadBar), this.itemBox, this.center, this.table, this.bossBar, this.pick, this.hint);
     this.touch = touch ? new GomuTouch(this.root) : null;
     this.root.classList.add(`mode-${mode}`);
     this.root.classList.toggle('is-touch', !!touch);
@@ -123,6 +124,7 @@ export class GomuHud {
       this.touch.zoomBtn.hidden = WEAPONS[v.me.weapon]?.zoomFov == null;
       this.touch.runBtn.classList.toggle('on', !!this.touch.run);
       this.touch.bombBtn.classList.toggle('empty', !(v.me.bombs > 0));
+      this.touch.mineBtn.classList.toggle('empty', !(v.me.mines > 0));
       this.touch.zoomBtn.classList.toggle('on', !!v.zoom);
     }
     this._set(this.timer, 'timer', v.phase === 'play' ? `${left}` : '');
@@ -154,6 +156,9 @@ export class GomuHud {
     this._setHtml(this.bombs, 'bombs', `${bn}:${v.me.bombAim ? 1 : 0}`, () => `${iconSvg('bomb', 20)}<b>×${bn}</b>${this.touch ? '' : '<kbd>G</kbd>'}`);
     this.bombs.classList.toggle('is-aim', !!v.me.bombAim);
     this.bombs.classList.toggle('is-empty', bn <= 0);
+    const mn = Math.max(0, v.me.mines | 0);
+    this._setHtml(this.mines, 'mines', `${mn}`, () => `${iconSvg('target', 20)}<span class="gm-mine-l">地雷</span><b>×${mn}</b>${this.touch ? '' : '<kbd>T</kbd>'}`);
+    this.mines.classList.toggle('is-empty', mn <= 0);
     // 輪ゴム
     const ammoN = v.me.reload > 0 ? -1 : Math.max(0, v.me.ammo);
     this._setHtml(this.ammo, 'ammo', `${ammoN}:${v.me.weapon}`, () => (ammoN < 0 ? '' : Array.from({ length: v.me.maxAmmo || GUN.AMMO }, (_, k) => `<span class="gm-band${k < ammoN ? ' on' : ''}">${iconSvg(AMMO_ICON[v.me.weapon] || 'ring', (v.me.maxAmmo || GUN.AMMO) > 5 ? 18 : 24)}</span>`).join('')));
@@ -481,6 +486,8 @@ export class GomuTouch {
     this.run = false; // 走る（押すたびに切り替え。ゲージが空になると止まる）
     this.bomb = false; // 爆弾ボタンを押している間（離すと投げる）
     this.bombBtn = btn('gt-bomb', '爆弾');
+    this.mine = false; // 地雷（押した瞬間）
+    this.mineBtn = btn('gt-mine', '地雷');
     this.bark = false; // 遠吠え（押した瞬間）
     this.barkBtn = btn('gt-bark', 'ワン');
     this.crouchBtn = btn('gt-crouch', '伏せ');
@@ -488,7 +495,7 @@ export class GomuTouch {
     this.nv = false; // 暗視ゴーグル（押した瞬間）
     this.nvBtn = btn('gt-nv', '暗視');
     this.onZoom = null;
-    this.el = h('div.gomu-touch', null, this.look, this.zone, this.fireBtn, this.jumpBtn, this.dashBtn, this.bombBtn, this.barkBtn, this.nvBtn, this.crouchBtn, this.zoomBtn);
+    this.el = h('div.gomu-touch', null, this.look, this.zone, this.fireBtn, this.jumpBtn, this.dashBtn, this.bombBtn, this.mineBtn, this.barkBtn, this.nvBtn, this.crouchBtn, this.zoomBtn);
     root.append(this.el);
     // 長押しで出るメニュー・文字の選択を止める（出ると押している指が取り消され、マシンガンが止まる）
     for (const ev of ['contextmenu', 'selectstart', 'dragstart']) this.el.addEventListener(ev, (e) => e.preventDefault());
@@ -500,6 +507,7 @@ export class GomuTouch {
     this._press(this.dashBtn, () => this.setRun(!this.run));
     this._hold(this.bombBtn, (on) => (this.bomb = on), true);
     this._press(this.barkBtn, () => (this.bark = true));
+    this._press(this.mineBtn, () => (this.mine = true));
     this._press(this.nvBtn, () => (this.nv = true));
     this._press(this.zoomBtn, () => this.onZoom?.());
     this._press(this.crouchBtn, () => {
@@ -648,8 +656,8 @@ export class GomuTouch {
   }
 
   take() {
-    const r = { jump: this.jump, dash: this.dash, item: this.item, bark: this.bark, nv: this.nv };
-    this.jump = this.dash = this.item = this.bark = this.nv = false;
+    const r = { jump: this.jump, dash: this.dash, item: this.item, bark: this.bark, nv: this.nv, mine: this.mine };
+    this.jump = this.dash = this.item = this.bark = this.nv = this.mine = false;
     return r;
   }
 

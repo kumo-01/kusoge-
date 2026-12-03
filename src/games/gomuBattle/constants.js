@@ -218,6 +218,13 @@ export const WEAPONS = {
 export const WEAPON_LIST = [WEAPON.NORMAL, WEAPON.SNIPER, WEAPON.RIFLE];
 /** ゴム切れ（アイテム）が効かない武器か */
 export const noAmmoProof = (w) => !!WEAPONS[w]?.noAmmoProof;
+/**
+ * 地雷: 足もとに置く（T キー・タッチは「地雷」）。置いた本人と味方は踏んでも平気。置いた場所は本人にだけ見える（ほかの人には見えない）。
+ * START: ラウンドの始めに持っている数。倒れても持っている分は落とさず、復活したときに RESPAWN_ADD 個ふえる（MAX まで）。
+ * 置いてから ARM 秒たつと効く。相手が TRIG m 以内に入ると爆発し、R m 以内の相手に DMG[0]（真ん中）〜DMG[1]（はじ）のダメージ
+ */
+export const MINE = { START: 1, RESPAWN_ADD: 1, MAX: 9, ARM: 1.0, TRIG: 1.1, R: 3.2, DMG: [60, 15], NEAR: 2.6 };
+
 /** 爆弾: ラウンドの始めに持っている数（全員） */
 export const BOMB_COUNT = 10;
 /** 爆弾の補充: ラウンドの間、EVERY[0]〜EVERY[1] 秒（毎回ばらばら）に 1 度ずつ、ADD 個ふえる */

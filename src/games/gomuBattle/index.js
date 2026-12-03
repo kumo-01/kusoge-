@@ -12,7 +12,7 @@ import { createBody, stepMove, stepBand, bandSpec, aimDir, eyeOf, heightOf, mova
 import { GomuWorld } from './world.js';
 import { GomuHud } from './hud.js';
 import { packPilot, unpackPilot, packState, unpackState, packBin, unpackBin, toB64, fromB64, packFire, packRemoteHit, unpackGameBin, packInts, unpackInts, packEvents, unpackEvents } from './net.js';
-import { GUN, PLAYER, ITEM, ITEMS, ITEM_INFO, ROUND, BOT, WEAPON, WEAPONS, noAmmoProof, MODE, TEAMS, teamList, BOSS, HAIRBALL, BOT_DOGS, BOMB_COUNT, TREAT, FUN, EXTRA } from './constants.js';
+import { GUN, PLAYER, ITEM, ITEMS, ITEM_INFO, ROUND, BOT, WEAPON, WEAPONS, noAmmoProof, MODE, TEAMS, teamList, BOSS, HAIRBALL, BOT_DOGS, BOMB_COUNT, TREAT, FUN, EXTRA, MINE } from './constants.js';
 import { getSens } from './prefs.js';
 import { hunt } from './secret.js';
 import { ROOM } from './arena.js';
@@ -210,6 +210,9 @@ class GomuGame {
     this.buffer = [];
     this._starT = [];
     this._bombLocal = BOMB_COUNT; // ゲスト: 自分の残りの爆弾（投げた瞬間に減らす。ホストの数とずれたら合わせる）
+    this._myMines = []; // 自分が置いた地雷（自分にだけ見える目印）
+    this._minePend = []; // ゲスト: 置いたけれど、まだホストの数に入っていない地雷（置いた時刻）
+    this.world?.setMyMines([]);
     this._nemesis = -1; // 自分を倒した相手（リベンジの印。ラウンドごとにやり直し）
     this._pings = []; // 遠吠えした犬の場所（ミニマップに少しの間）
     this._bombAim = false;
@@ -325,6 +328,8 @@ class GomuGame {
     if (t?.run && p.stam <= 0) t.setRun(false); // ゲージが空になったら走るのをやめる
     // 爆弾: G（タッチは爆弾ボタン）を押している間は飛ぶ道を見せ、離したら投げる
     p.bombCd = Math.max(0, (p.bombCd || 0) - dt);
+    // 地雷: T（タッチは「地雷」）で足もとに置く
+    if ((i.consume('KeyT') || tk.mine) && act) this._placeMine(rec);
     const bombHeld = i.isDown('KeyG') || !!t?.bomb;
     if (this._bombAim && !bombHeld && act && p.bombCd <= 0) this._throwBomb();
     this._bombAim = bombHeld && act && this._bombsLeft(rec) > 0;
@@ -475,6 +480,34 @@ class GomuGame {
     } else this._bombFix = 0;
     this._bombLocal = Math.min(this._bombLocal ?? BOMB_COUNT, host);
     return this._bombLocal;
+  }
+
+  /** 自分の残りの地雷（ゲストは、置いたばかりでホストの数にまだ入っていない分を引く） */
+  _minesLeft(rec) {
+    const host = rec?.mines ?? MINE.START;
+    if (this.isHost) return host;
+    const now = performance.now();
+    this._minePend = (this._minePend || []).filter((at) => now - at < 1000);
+    return Math.max(0, host - this._minePend.length);
+  }
+
+  /** 地雷を足もとに置く（自分にだけ見える目印を出す。ほかの人には知らせない） */
+  _placeMine(rec) {
+    const now = performance.now();
+    if (this._minesLeft(rec) <= 0 || now - (this._mineAt || 0) < 400) return;
+    this._mineAt = now;
+    const p = this.pilot;
+    const pos = [p.x, p.y, p.z];
+    const cid = ++this.cid;
+    if (this.isHost) {
+      if (!this.sim.placeMine(this.me, pos, cid)) return;
+    } else {
+      this._minePend.push(now);
+      this.ctx.sendGameMessage({ t: 'mn', o: pos.map((v) => Math.round(v * 1000) / 1000), c: cid });
+    }
+    this._myMines.push({ c: cid, x: p.x, y: p.y, z: p.z, at: now });
+    this.world?.setMyMines(this._myMines);
+    this.hud.pushFeed('💣 地雷を置いた（自分にだけ見える）', 'mine');
   }
 
   /** 爆弾を投げる（ラウンドの始めに 10 個。ときどき 2 個ふえる） */
@@ -815,6 +848,15 @@ class GomuGame {
             if (e.i === this.me || (q && Math.hypot(q.x - this.pilot.x, q.z - this.pilot.z) < 30)) this.ctx.sound.play('bark');
           }
           break;
+        case 'mboom':
+          // 地雷の爆発（自分が置いたものなら、目印を消す）
+          if (e.o === this.me && this._myMines) {
+            const k = this._myMines.findIndex((m) => m.c === e.c);
+            if (k >= 0) this._myMines.splice(k, 1);
+            this.world?.setMyMines(this._myMines);
+            this.hud.pushFeed('💥 地雷が爆発した！', 'mine');
+          }
+        // falls through（光・音・ゆれは爆弾と同じ）
         case 'boom': {
           // 爆弾の爆発: 光と音。近ければ画面がゆれる
           this.world?.explode(e.x, e.y, e.z, e.r);
@@ -996,6 +1038,7 @@ class GomuGame {
     else if (d.t === 'u') this.sim.useItem(msg.player, d.o, d.d);
     else if (d.t === 'w') this.sim.pickWeapon(msg.player, d.w | 0);
     else if (d.t === 'g') this.sim.throwBomb(msg.player, d.o, d.d, d.c | 0); // 爆弾
+    else if (d.t === 'mn') this.sim.placeMine(msg.player, d.o, d.c | 0); // 地雷
     else if (d.t === 'k') this.sim.bark(msg.player); // 遠吠え
     this._hostEvents(this.sim.drainEvents());
   }
@@ -1435,7 +1478,7 @@ class GomuGame {
       inSmoke: w ? w.inSmoke(cx, cy + this._eye, cz) : false,
       wind: this._windNow(),
       yaw: this.pilot.yaw,
-      me: { hp: rec.hp, dead: rec.dead, item: rec.item, ammo: p.ammo, maxAmmo: WEAPONS[p.weapon].ammo, reloadT: WEAPONS[p.weapon].reload, weapon: p.weapon, reload: p.reload, bombs: this._bombsLeft(rec), bombAim: this._bombAim, stam: p.stam ?? PLAYER.STAMINA, sprint: !!p.sprint, sp: p.sp && p.spN > 0 ? p.sp : 0, spN: p.spN, shake: rec.shake, burning: !!rec.burning || rec.burn > 0, noAmmo: noAmmoProof(p.weapon) ? 0 : rec.noAmmo, stuck: rec.stuck, inv: rec.inv, star: rec.inv > 0 ? this._starT[this.me] || 0 : 0 },
+      me: { hp: rec.hp, dead: rec.dead, item: rec.item, ammo: p.ammo, maxAmmo: WEAPONS[p.weapon].ammo, reloadT: WEAPONS[p.weapon].reload, weapon: p.weapon, reload: p.reload, bombs: this._bombsLeft(rec), mines: this._minesLeft(rec), bombAim: this._bombAim, stam: p.stam ?? PLAYER.STAMINA, sprint: !!p.sprint, sp: p.sp && p.spN > 0 ? p.sp : 0, spN: p.spN, shake: rec.shake, burning: !!rec.burning || rec.burn > 0, noAmmo: noAmmoProof(p.weapon) ? 0 : rec.noAmmo, stuck: rec.stuck, inv: rec.inv, star: rec.inv > 0 ? this._starT[this.me] || 0 : 0 },
     });
     // 3・2・1 の音
     if (this.phase === 'intro') {

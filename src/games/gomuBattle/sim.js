@@ -2,7 +2,7 @@
 // 人の犬の位置は、その人の端末が計算して送ってくる（setPilot）。CPU の犬はここで動かす。
 // 起きたこと（撃った・当たった・倒れた・拾った…）は events に積み、ゲストへ配る。
 
-import { ROUND, PLAYER, GUN, ITEM, ITEMS, SCORE, BAND_ITEMS, BOX_ITEMS, BURN, TREAT, FUN, EXTRA, BOT, WEAPON, WEAPONS, WEAPON_LIST, BOMB_COUNT, BOMB_REFILL, MODE, BOSS, HAIRBALL, noAmmoProof } from './constants.js';
+import { ROUND, PLAYER, GUN, ITEM, ITEMS, SCORE, BAND_ITEMS, BOX_ITEMS, BURN, TREAT, FUN, EXTRA, BOT, WEAPON, WEAPONS, WEAPON_LIST, BOMB_COUNT, BOMB_REFILL, MINE, MODE, BOSS, HAIRBALL, noAmmoProof } from './constants.js';
 import { ARENAS, segmentHit, ROOM, groundY } from './arena.js';
 import { createBody, stepMove, stepBand, bandSpec, segCylinder, heightOf, aimDir, eyeOf, movableBox, shoveMovables, fits, weaponDamage, hitDamage, isHead } from './physics.js';
 import { botThink } from './bot.js';
@@ -43,6 +43,7 @@ export class GomuSim {
       bands: [],
       boxes: [],
       gums: [],
+      mines: [], // 置かれた地雷（場所はホストだけが知っている）
       smokes: [],
       boss: null, // ボス戦の猫
       bossWon: [], // ラウンドごとに、猫を倒せたか
@@ -81,6 +82,7 @@ export class GomuSim {
       picked: false,
       bombs: BOMB_COUNT, // 残りの爆弾（ラウンドの始めに BOMB_COUNT。BOMB_REFILL でふえる）
       bombNext: null, // 次に爆弾がふえる時刻（ラウンドの時刻。null = まだ決めていない）
+      mines: MINE.START, // 残りの地雷
       hs: 0, // ヘッドショットの数（称号のため）
       longest: 0, // いちばん遠くから当てた距離
       treats: 0, // 拾ったおやつ
@@ -123,6 +125,7 @@ export class GomuSim {
     s.t = this.usePick ? -(ROUND.PICK + ROUND.INTRO) : -ROUND.INTRO;
     s.bands = [];
     s.gums = [];
+    s.mines = [];
     s.smokes = [];
     s.boxes = this.arena.items.map(() => 0);
     s.heals = (this.arena.heals || []).map(() => 0); // 回復のおやつ（0 = 出ている。正 = また出るまでの秒）
@@ -152,7 +155,7 @@ export class GomuSim {
         p.weapon = r < 0.55 ? WEAPON.NORMAL : r < 0.85 ? WEAPON.SNIPER : WEAPON.RIFLE;
       }
       p.picked = p.bot || !this.usePick;
-      Object.assign(p, { hp: PLAYER.HP, dead: 0, inv: 0, star: 0, stun: 0, stuck: 0, shake: 0, noAmmo: 0, burn: 0, ammo: WEAPONS[p.weapon].ammo, reload: 0, fireCd: 0, sp: 0, spN: 0, item: 0, bombs: BOMB_COUNT, bombNext: null, bombCd: 0, stam: PLAYER.STAMINA, sprint: false, streak: 0, nemesis: -1, barkCd: 0, bot2: null });
+      Object.assign(p, { hp: PLAYER.HP, dead: 0, inv: 0, star: 0, stun: 0, stuck: 0, shake: 0, noAmmo: 0, burn: 0, ammo: WEAPONS[p.weapon].ammo, reload: 0, fireCd: 0, sp: 0, spN: 0, item: 0, bombs: BOMB_COUNT, bombNext: null, mines: MINE.START, bombCd: 0, stam: PLAYER.STAMINA, sprint: false, streak: 0, nemesis: -1, barkCd: 0, bot2: null });
       this._place(p, this.arena.spawns[spots[k % spots.length]]);
     });
     s.boss = this.mode === MODE.BOSS ? this._newBoss(r) : null;
@@ -287,6 +290,7 @@ export class GomuSim {
     }
     for (const p of s.players) this._stepPlayer(p, dt);
     this._stepBombs();
+    this._stepMines(dt);
     if (s.boss) {
       this._stepBoss(dt);
       if (s.boss.st !== 'pounce') s.boss.y = groundY(this.arena, s.boss.x, s.boss.z); // 丘・くぼみに沿って歩く
@@ -390,6 +394,7 @@ export class GomuSim {
       }
     }
     Object.assign(p, { hp: PLAYER.HP, inv: PLAYER.INVINCIBLE, stun: 0, stuck: 0, burn: 0, ammo: WEAPONS[p.weapon].ammo, reload: 0 });
+    p.mines = Math.min(MINE.MAX, (p.mines | 0) + MINE.RESPAWN_ADD); // 持っていた地雷はそのまま。復活で 1 つふえる
     this._place(p, best);
   }
 
@@ -667,6 +672,47 @@ export class GomuSim {
     if (boss && boss.hp > 0 && b.o >= 0) {
       const d = Math.max(0, Math.hypot(boss.x - x, boss.z - z) - BOSS.RADIUS);
       if (d <= R && y < boss.y + BOSS.HEIGHT + R) this._bossHit(weaponDamage(WEAPON.BOMB, (d * W.blast) / R, b.mul), b.o);
+    }
+  }
+
+  /**
+   * 地雷を置く（足もと）。pos: 置く場所（その人の端末で決めた足もと。本人の近くでなければ断る）、cid: 本人の端末での番号（目印を結びつける）。
+   * 置いた知らせは配らない（ほかの人には場所がわからない。本人の端末は自分で目印を出す）
+   */
+  placeMine(i, pos, cid = 0) {
+    const s = this.s;
+    const p = s.players[i];
+    if (!p || s.phase !== 'play' || p.dead > 0 || !(p.mines > 0)) return false;
+    if (!Array.isArray(pos) || pos.length < 3 || !pos.every(Number.isFinite)) return false;
+    if (Math.hypot(pos[0] - p.x, pos[2] - p.z) > MINE.NEAR || Math.abs(pos[1] - p.y) > 2) return false;
+    p.mines--;
+    (s.mines ||= []).push({ id: s.nextId++, o: i, cid: cid | 0, x: pos[0], y: p.y, z: pos[2], age: 0 });
+    return true;
+  }
+
+  /** 地雷: 効くようになったら、相手が近づくと爆発（置いた本人・味方は平気） */
+  _stepMines(dt) {
+    const s = this.s;
+    const list = s.mines;
+    if (!list || !list.length) return;
+    for (let n = list.length - 1; n >= 0; n--) {
+      const m = list[n];
+      m.age += dt;
+      if (m.age < MINE.ARM) continue;
+      const hit = s.players.some((q) => q.dead <= 0 && this.foes(m.o, q.i) && Math.hypot(q.x - m.x, q.z - m.z) < MINE.TRIG && Math.abs(q.y - m.y) < 1.2);
+      if (!hit) continue;
+      list.splice(n, 1);
+      this.events.push({ t: 'mboom', o: m.o, c: m.cid, x: m.x, y: m.y, z: m.z, r: MINE.R });
+      for (const q of s.players) {
+        if (q.dead > 0 || !this.foes(m.o, q.i)) continue;
+        const d = Math.hypot(q.x - m.x, q.z - m.z);
+        if (d > MINE.R || Math.abs(q.y - m.y) > 2.5) continue;
+        const hl = d || 1;
+        const dmg = Math.round(MINE.DMG[0] + (MINE.DMG[1] - MINE.DMG[0]) * (d / MINE.R));
+        this._hit(q, { o: m.o, dmg, vx: (q.x - m.x) / hl, vz: (q.z - m.z) / hl, bomb: true });
+        q.vy = Math.max(q.vy || 0, 4); // 少し飛び上がる
+        if (s.phase !== 'play') return;
+      }
     }
   }
 

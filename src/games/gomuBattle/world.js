@@ -2144,6 +2144,48 @@ export class GomuWorld {
   }
 
   /** 爆弾の飛ぶ道（点の列 [[x, y, z], ...]。null で隠す）と、落ちる所の輪 */
+  /**
+   * 自分が置いた地雷の目印（自分にだけ見える）: 地面に低い円盤と、ゆっくり点滅する赤い光。list: [{ x, y, z }]
+   */
+  setMyMines(list) {
+    if (!this._mineG) {
+      this._mineG = new THREE.Group();
+      this.scene.add(this._mineG);
+      this._mineGeo = new THREE.CylinderGeometry(0.34, 0.4, 0.09, 20);
+      this._mineTop = new THREE.SphereGeometry(0.07, 10, 8);
+      this._mineMat = new THREE.MeshStandardMaterial({ color: 0x3b4230, roughness: 0.7, metalness: 0.3 });
+      this._mineLamp = new THREE.MeshBasicMaterial({ color: 0xff3a2a });
+      this._mineRing = new THREE.MeshBasicMaterial({ color: 0xff5a3a, transparent: true, opacity: 0.35, depthWrite: false });
+      this._mineRingGeo = new THREE.RingGeometry(0.55, 0.65, 28).rotateX(-Math.PI / 2);
+    }
+    const g = this._mineG;
+    while (g.children.length < list.length) {
+      const m = new THREE.Group();
+      const body = new THREE.Mesh(this._mineGeo, this._mineMat);
+      body.position.y = 0.045;
+      body.castShadow = true;
+      const lamp = new THREE.Mesh(this._mineTop, this._mineLamp);
+      lamp.position.y = 0.1;
+      const ring = new THREE.Mesh(this._mineRingGeo, this._mineRing);
+      ring.position.y = 0.03;
+      m.add(body, lamp, ring);
+      m.userData.lamp = lamp;
+      g.add(m);
+    }
+    g.children.forEach((m, k) => {
+      const d = list[k];
+      m.visible = !!d;
+      if (d) m.position.set(d.x, d.y, d.z);
+    });
+  }
+
+  /** 地雷の目印の赤い光を点滅させる（描くたびに） */
+  _blinkMines() {
+    if (!this._mineG) return;
+    const on = Math.sin(performance.now() / 260) > 0;
+    for (const m of this._mineG.children) if (m.visible) m.userData.lamp.visible = on;
+  }
+
   setLobArc(points) {
     if (!this._arc) {
       const N = 64;
@@ -2265,6 +2307,7 @@ export class GomuWorld {
   }
 
   render(dt) {
+    this._blinkMines();
     this._stepSmokes(dt);
     this._stepFx(dt);
     this._stepWeather(dt);

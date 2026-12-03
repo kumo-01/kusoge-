@@ -154,7 +154,7 @@ export function unpackState(o, n) {
 // 差分が効くように、いつも同じ長さのもの（犬・箱・天気・押せるもの・猫）を前に、数が変わるもの（おとり人形・煙・ガム・
 // ラウンドごとの点・起きたこと）を後ろに並べる。止まっている犬・変わらない値は、ほぼ 0 バイトになる。
 // 起きたこと（撃った・当たった…）は、数を丸めた JSON を後ろにつける（少ないので）
-const BIN_V = 12;
+const BIN_V = 13;
 /** 位置のバイト列の単位（1 m を 500。i16 で ±65 m まで。会場は ±39 m） */
 const POS = 500;
 const PH = ['intro', 'play', 'end', 'done', 'pick'];
@@ -389,7 +389,7 @@ export function packBin(s, withRs = true, ev = null) {
     w.u8(p.kills);
     w.u8(p.deaths);
     w.u8(Math.ceil(Math.max(p.shake, p.noAmmo, p.stuck) * 20));
-    w.u8((p.weapon | 0) | (p.picked ? 4 : 0) | ((((s.teams?.[p.i] ?? -1) + 1) & 3) << 3) | ((Math.min(7, p.bombs | 0) & 7) << 5)); // チーム（ホストが決めたもの）・残りの爆弾
+    w.u8((p.weapon | 0) | (p.picked ? 4 : 0) | ((((s.teams?.[p.i] ?? -1) + 1) & 3) << 3) | ((Math.min(7, p.mines | 0) & 7) << 5)); // チーム（ホストが決めたもの）・残りの地雷（7 まで）
     w.u8(Math.min(255, p.hs | 0)); // ヘッドショットの数
     w.u8(p.shots ? Math.round((p.landed / p.shots) * 100) : 0); // 命中率（%）
     w.u8((p.weapon & 3) | (Math.min(31, Math.max(0, p.bombs | 0)) << 2) | (p.burn > 0 ? 128 : 0)); // 武器と、残りの爆弾（31 まで。補充で 7 より多くなる）と、燃えている印（128）
@@ -492,7 +492,7 @@ export function unpackBin(u8, n, prevRs = null) {
       p.weapon = wb & 3;
       p.picked = !!(wb & 4);
       p.team = ((wb >> 3) & 3) - 1;
-      p.bombs = (wb >> 5) & 7;
+      p.mines = (wb >> 5) & 7;
       p.hs = r.u8();
       p.acc = r.u8();
       const wb2 = r.u8();
@@ -598,7 +598,7 @@ export function unpackGameBin(u8) {
 // ---- 整数の列の配信（2026-11-19〜。src/core/gameManager.js の「整数の差分の配信」で送る）----
 // 状態を整数の列にする: 位置は cm、向きは 1/2048 周、時刻はミリ秒。前の列との引き算で送るので、動いていない値は 0 バイト、
 // 歩いている犬は 1 匹 3〜5 バイトになる。数が変わるもの（おとり人形・煙・ガム）は後ろのバイト列（tail）に入れる
-const INT_V = 2;
+const INT_V = 3;
 const CM = 100;
 const YAW = 2048;
 const PF = 21; // 犬 1 匹の整数の数
@@ -632,7 +632,7 @@ export function packInts(s) {
     a[o++] = Math.ceil(Math.max(p.shake, p.noAmmo, p.stuck) * 4);
     a[o++] = p.weapon | 0;
     a[o++] = (s.teams?.[p.i] ?? -1) + 1;
-    a[o++] = p.bombs | 0;
+    a[o++] = (p.bombs & 255) | ((Math.min(255, p.mines | 0) & 255) << 8); // 爆弾と、地雷の数（場所は載せない）
     a[o++] = p.hs | 0;
     a[o++] = p.shots ? Math.round((p.landed / p.shots) * 100) : 0;
     a[o++] = (p.rs[0] | 0) + (p.rs[1] | 0) * 4096; // ラウンド 1・2 の点
@@ -730,7 +730,9 @@ export function unpackInts(a, tail, n) {
       p.fxT = a[o++] / 4;
       p.weapon = a[o++];
       p.team = a[o++] - 1;
-      p.bombs = a[o++];
+      const bm = a[o++];
+      p.bombs = bm & 255;
+      p.mines = (bm >> 8) & 255;
       p.hs = a[o++];
       p.acc = a[o++];
       const r01 = a[o++];

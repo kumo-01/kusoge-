@@ -3337,3 +3337,18 @@ body[data-screen='game'] {
     transform: translateX(105%) rotate(-4deg);
   }
 }
+/* ゴム鉄砲: 地雷（右下の数・タッチのボタン） */
+.gm-mine-l {
+  font-size: 0.72rem;
+  margin-right: 2px;
+}
+.gt-mine {
+  right: calc(max(24px, env(safe-area-inset-right)) + 250px);
+  bottom: 28px;
+  width: 54px;
+  height: 54px;
+  font-size: 0.8rem;
+}
+.gt-mine.empty {
+  opacity: 0.4;
+}

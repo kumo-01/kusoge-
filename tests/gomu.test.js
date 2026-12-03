@@ -1349,3 +1349,78 @@ test('通信（整数の差分）: 状態が元に戻り、前の状態との差
   const ev = [{ t: 'hit', sq: 5, v: 0, by: 1, d: 3, hp: 97, kx: 0, kz: 0 }];
   assert.deepEqual(unpackEvents(packEvents(ev)), ev);
 });
+
+test('地雷: はじめ 1 つ。足もとに置くと、本人・味方は平気で、相手が近づくと爆発してダメージ。置いた知らせは出ない。倒れても数は減らず、復活で 1 つふえる', async () => {
+  const { MINE } = await import('../src/games/gomuBattle/constants.js');
+  const sim = ready();
+  const [a, b] = sim.s.players;
+  assert.equal(a.mines, MINE.START);
+  assert.equal(MINE.START, 1);
+  Object.assign(a, { x: -6, z: 2, y: 0 });
+  Object.assign(b, { x: 8, z: 2, y: 0 });
+  sim.drainEvents();
+  assert.equal(sim.placeMine(0, [a.x + 5, 0, a.z], 7), false, '遠い所には置けない');
+  assert.ok(sim.placeMine(0, [a.x, a.y, a.z], 7));
+  assert.equal(a.mines, 0);
+  assert.equal(sim.placeMine(0, [a.x, a.y, a.z], 8), false, 'もうない');
+  assert.equal(sim.drainEvents().length, 0, '置いた知らせは配らない（相手には場所がわからない）');
+  // 配る状態に、地雷の数はあるが場所はない
+  const st = unpackInts(packInts(sim.s).ints, packInts(sim.s).tail, 2);
+  assert.equal(st.players[0].mines, 0);
+  assert.equal(st.players[1].mines, 1);
+  assert.equal(JSON.stringify(st).includes('"mines":['), false);
+  // 本人が上にいても爆発しない
+  run(sim, MINE.ARM + 0.5);
+  assert.equal(sim.s.mines.length, 1);
+  // 相手が踏む → 爆発、真ん中の近くなので大きなダメージ。点は置いた人に
+  const s0 = a.score;
+  Object.assign(a, { x: -20, z: 2 });
+  Object.assign(b, { x: -6.3, z: 2, inv: 0 });
+  run(sim, 0.05);
+  assert.equal(sim.s.mines.length, 0);
+  const ev = sim.drainEvents();
+  const boom = ev.find((e) => e.t === 'mboom');
+  assert.ok(boom && boom.o === 0 && boom.c === 7);
+  assert.ok(b.hp <= PLAYER.HP - 50, `${b.hp}`);
+  assert.ok(ev.some((e) => e.t === 'hit' && e.v === 1 && e.by === 0 && e.bm === 1));
+  assert.ok(a.score > s0);
+  // 置いたばかり（効く前）は爆発しない
+  b.mines = 1;
+  Object.assign(b, { x: 0, z: 2, y: 0, dead: 0 });
+  assert.ok(sim.placeMine(1, [b.x, b.y, b.z]));
+  Object.assign(a, { x: 0.2, z: 2, inv: 0 });
+  run(sim, MINE.ARM * 0.5);
+  assert.equal(sim.s.mines.length, 1, 'まだ効かない');
+  // 倒れても持っている数はそのまま。復活で 1 つふえる
+  a.mines = 2;
+  a.hp = 1;
+  sim._hit(a, { o: 1, dmg: 50, vx: 1, vz: 0 });
+  assert.ok(a.dead > 0);
+  assert.equal(a.mines, 2);
+  run(sim, PLAYER.RESPAWN + 0.2);
+  assert.equal(a.dead, 0);
+  assert.equal(a.mines, 3);
+  // 次のラウンドは 1 つから。置いた地雷も消える
+  sim.s.t = ROUND.TIME;
+  run(sim, ROUND.END + 0.2);
+  assert.ok(sim.s.players.every((p) => p.mines === MINE.START));
+  assert.equal(sim.s.mines.length, 0);
+});
+
+test('地雷: チーム戦では味方が踏んでも爆発しない', async () => {
+  const { MINE } = await import('../src/games/gomuBattle/constants.js');
+  const sim = new GomuSim({ humans: 3, bots: 0, seed: 5, mode: MODE.TEAM, teams: [0, 0, 1] });
+  run(sim, ROUND.INTRO + 0.1);
+  const [a, b, c] = sim.s.players;
+  Object.assign(a, { x: 0, z: 0, y: 0 });
+  assert.ok(sim.placeMine(0, [0, 0, 0]));
+  Object.assign(a, { x: -10 });
+  Object.assign(b, { x: 0.2, z: 0, y: 0 });
+  Object.assign(c, { x: 15, z: 0, y: 0 });
+  run(sim, MINE.ARM + 0.3);
+  assert.equal(sim.s.mines.length, 1, '味方は平気');
+  Object.assign(c, { x: 0.3, inv: 0 });
+  run(sim, 0.05);
+  assert.equal(sim.s.mines.length, 0, '相手で爆発');
+  assert.equal(b.hp, PLAYER.HP, '味方はダメージなし');
+});

@@ -156,6 +156,8 @@ export function botThink(sim, p, dt) {
       const lp = lobPitch(BW.speed, BW.gravity, hd, q.y + 0.3 - ey);
       if (lp != null) sim.throwBomb(p.i, [ex, ey, ez], aimDir(Math.atan2(tx - ex, tz - ez) + b.err[0] * 2.2, lp + b.err[1] * 2.2));
     }
+    // 地雷: 持っていれば、相手を見ているときにときどき足もとに置く（追いかけてくる相手を待ちぶせ）
+    if (p.mines > 0 && b.see > BOT.REACT && dist < 20 && rnd() < dt * 0.08) sim.placeMine(p.i, [p.x, p.y, p.z]);
     // アイテム
     if (p.item) {
       const it = p.item;
